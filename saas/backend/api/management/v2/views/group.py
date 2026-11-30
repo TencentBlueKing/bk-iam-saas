@@ -62,6 +62,7 @@ from backend.biz.group import (
     GroupMemberExpiredAtBean,
     GroupTemplateGrantBean,
 )
+from backend.biz.handover import HandoverSuppressionBiz
 from backend.biz.policy import PolicyOperationBiz, PolicyQueryBiz
 from backend.biz.role import RoleBiz, RoleListQuery
 from backend.biz.subject_template import SubjectTemplateBiz
@@ -352,6 +353,7 @@ class ManagementGroupMemberViewSet(GenericViewSet):
     group_check_biz = GroupCheckBiz()
     role_biz = RoleBiz()
     subject_template_biz = SubjectTemplateBiz()
+    suppression_biz = HandoverSuppressionBiz()
 
     @swagger_auto_schema(
         operation_description="用户组成员列表",
@@ -390,6 +392,9 @@ class ManagementGroupMemberViewSet(GenericViewSet):
         members, subject_template_ids = split_members_to_subject_and_template(members_data)
         # 排除组织架构中不存在的成员
         members = remove_not_exist_subject(members)
+
+        # 过滤最近交接过该用户组的用户成员
+        members = self.suppression_biz.filter_group_members(group.id, members)
 
         # 检测成员是否满足管理的授权范围
         role = self.role_biz.get_role_by_group_id(group.id)

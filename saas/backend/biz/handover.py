@@ -9,10 +9,14 @@ an "AS IS" BASIS, WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express o
 specific language governing permissions and limitations under the License.
 """
 import json
+import logging
 from abc import ABC, abstractmethod
-from typing import Any, Dict, List, Type
+from datetime import timedelta
+from typing import Any, Dict, List, Set, Type
 
+from django.conf import settings
 from django.db import transaction
+from django.utils import timezone
 from django.utils.functional import cached_property
 
 from backend.apps.handover.constants import HandoverObjectType, HandoverStatus
@@ -30,8 +34,10 @@ from backend.biz.subject_template import SubjectTemplateBiz
 from backend.biz.system import SystemBiz
 from backend.common.error_codes import error_codes
 from backend.common.lock import gen_permission_handover_lock
-from backend.service.constants import RoleType
+from backend.service.constants import RoleType, SubjectType
 from backend.service.models.subject import Subject
+
+logger = logging.getLogger("app")
 
 
 class BaseHandoverDataProvider(ABC):
@@ -401,3 +407,72 @@ class HandoverBiz:
                     )
 
         return handover_task_details
+
+
+class HandoverSuppressionBiz:
+    """
+    限制一段时间内已成功交接的权限重新写回
+    """
+
+    @property
+    def after_days(self) -> int:
+        if settings.BKAPP_ENABLE_SUPPRESSION_AFTER_HANDOVER and settings.BKAPP_SUPPRESSION_AFTER_HANDOVER_DAYS > 0:
+            return settings.BKAPP_SUPPRESSION_AFTER_HANDOVER_DAYS
+        return 0
+
+    def filter_group_members(self, group_id: int, members: List[Subject]) -> List[Subject]:
+        """过滤最近交接过该用户组的成员用户"""
+        usernames = [m.id for m in members if m.type == SubjectType.USER.value]
+        ignored_usernames = self.get_handed_over_usernames(
+            HandoverObjectType.GROUP_IDS.value, str(group_id), usernames
+        )
+        if not ignored_usernames:
+            return members
+
+        logger.info(
+            "[handover suppression] ignore members who handed over group(%s) within %d days, usernames=[%s]",
+            group_id,
+            self.after_days,
+            ",".join(ignored_usernames),
+        )
+        return [m for m in members if m.type != SubjectType.USER.value or m.id not in ignored_usernames]
+
+    def filter_role_managers(self, role_id: int, usernames: List[str]) -> List[str]:
+        """过滤最近交接过该角色管理员的用户，保持原有顺序"""
+        ignored_usernames = self.get_handed_over_usernames(HandoverObjectType.ROLE_IDS.value, str(role_id), usernames)
+        if not ignored_usernames:
+            return usernames
+
+        logger.info(
+            "[handover suppression] ignore managers who handed over role(%s) within %d days, usernames=[%s]",
+            role_id,
+            self.after_days,
+            ",".join(ignored_usernames),
+        )
+        return [u for u in usernames if u not in ignored_usernames]
+
+    def get_handed_over_usernames(self, object_type: str, object_id: str, usernames: List[str]) -> Set[str]:
+        """返回窗口期内已成功交接该对象的用户"""
+        if not self.after_days or not usernames:
+            return set()
+        start_time = timezone.now() - timedelta(days=self.after_days)
+
+        records = list(
+            HandoverRecord.objects.filter(handover_from__in=usernames, created_time__gt=start_time).values_list(
+                "id", "handover_from"
+            )
+        )
+        if not records:
+            return set()
+        record_ids = [rid for rid, _ in records]
+
+        # 以子任务状态为准：对象的交接任务已成功即说明权限已交出，无需等整条交接记录执行完
+        hit_record_ids = set(
+            HandoverTask.objects.filter(
+                handover_record_id__in=record_ids,
+                status=HandoverTaskStatus.SUCCEED.value,
+                object_type=object_type,
+                object_id=object_id,
+            ).values_list("handover_record_id", flat=True)
+        )
+        return {handover_from for rid, handover_from in records if rid in hit_record_ids}

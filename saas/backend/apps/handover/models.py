@@ -27,6 +27,9 @@ class HandoverRecord(TimestampedModel):
     )
     reason = models.CharField("交接原因", max_length=255)
 
+    class Meta:
+        index_together = [["handover_from", "created_time"]]
+
     def detail(self):
         handover_record_details = HandoverTask.objects.filter(handover_record_id=self.id)
         return handover_record_details
@@ -37,7 +40,7 @@ class HandoverTask(TimestampedModel):
     交接任务明细
     """
 
-    handover_record_id = models.IntegerField("交接记录ID")
+    handover_record_id = models.IntegerField("交接记录ID", db_index=True)
     object_type = models.CharField("权限类别", choices=HandoverObjectType.get_choices(), max_length=32)
 
     # TODO 用户组的是int 系统ID是char 角色ID是int

@@ -44,6 +44,7 @@ from backend.apps.role.models import Role
 from backend.audit.audit import add_audit, audit_context_setter, view_audit_decorator
 from backend.audit.constants import AuditSourceType
 from backend.biz.group import GroupBiz, GroupCheckBiz, GroupCreationBean
+from backend.biz.handover import HandoverSuppressionBiz
 from backend.biz.policy import PolicyOperationBiz, PolicyQueryBiz
 from backend.biz.role import RoleBiz
 from backend.biz.utils import remove_not_exist_subject
@@ -154,6 +155,7 @@ class AdminGroupMemberViewSet(GenericViewSet):
 
     biz = GroupBiz()
     group_check_biz = GroupCheckBiz()
+    suppression_biz = HandoverSuppressionBiz()
 
     @swagger_auto_schema(
         operation_description="用户组成员列表",
@@ -188,6 +190,9 @@ class AdminGroupMemberViewSet(GenericViewSet):
         expired_at = data["expired_at"]
         # 成员Dict结构转换为Subject结构，并去重
         members = list(set(parse_obj_as(List[Subject], members_data)))
+
+        # 过滤最近交接过该用户组的用户
+        members = self.suppression_biz.filter_group_members(group.id, members)
 
         # 检测成员是否满足管理的授权范围
         role = Role.objects.get(type=RoleType.SUPER_MANAGER.value)
