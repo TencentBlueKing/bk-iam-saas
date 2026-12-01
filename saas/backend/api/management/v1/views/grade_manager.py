@@ -37,6 +37,7 @@ from backend.apps.role.models import Role, RoleSource
 from backend.apps.role.serializers import RoleIdSLZ
 from backend.apps.role.tasks import sync_subset_manager_subject_scope
 from backend.audit.audit import audit_context_setter, view_audit_decorator
+from backend.biz.handover import HandoverSuppressionBiz
 from backend.biz.helper import RoleWithPermGroupBiz
 from backend.biz.role import RoleBiz, RoleCheckBiz
 from backend.common.lock import gen_role_upsert_lock
@@ -211,6 +212,7 @@ class ManagementGradeManagerMemberViewSet(GenericViewSet):
     role_check_biz = RoleCheckBiz()
 
     role_with_perm_group_biz = RoleWithPermGroupBiz()
+    suppression_biz = HandoverSuppressionBiz()
 
     @swagger_auto_schema(
         operation_description="分级管理员成员列表",
@@ -236,6 +238,8 @@ class ManagementGradeManagerMemberViewSet(GenericViewSet):
         serializer.is_valid(raise_exception=True)
 
         members = list(set(serializer.validated_data["members"]))
+        # 过滤最近交接过该管理员的成员
+        members = self.suppression_biz.filter_role_managers(role.id, members)
         # 检查成员数量是否满足限制
         self.role_check_biz.check_member_count(role.id, len(members))
 
