@@ -52,6 +52,7 @@ import BkLoginUserInfo from '@blueking/login-userinfo/vue2/index.umd.min.js';
 import { i18n as I18n } from './language/i18n';
 import { language, il8n as il8nNew } from './language';
 import { bus } from './common/bus';
+import { initRum } from './common/rum';
 import { injectCSRFTokenToHeaders } from './api';
 import './common/bkmagic';
 // 全量引入自定义图标
@@ -60,18 +61,8 @@ import '@icon-cool/bk-icon-bk-iam';
 import '@/directive';
 // 个人中心设置样式
 import '@blueking/login-userinfo/vue2/vue2.css';
-// 数据上报插件
-import BkTrace from '@blueking/bk-trace-core';
 
 Vue.use(BkXssFilterDirective);
-
-if (window.BK_TRACE_REPORT_URL) {
-  Vue.use(BkTrace, {
-    url: window.BK_TRACE_REPORT_URL,
-    appCode: window.BK_APP_CODE,
-    appVersion: window.BK_APP_VERSION
-  });
-}
 
 Vue.component('app-exception', Exception);
 Vue.component('app-auth', AuthComponent);
@@ -106,6 +97,10 @@ auth.requestCurrentUser().then(user => {
   if (!user.isAuthenticated) {
     auth.redirectToLogin();
   } else {
+    initRum({
+      router,
+      userId: user.username
+    });
     global.bus = bus;
     global.mainComponent = new Vue({
       el: '#app',
